@@ -1,0 +1,576 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>大数据分析看板</title>
+    <!-- 引入 ECharts(CDN) -->
+    <script src="https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, "Microsoft YaHei", sans-serif;
+            background: #0f0f23;
+            color: #e0e0e0;
+            min-height: 100vh;
+            padding-bottom: 2rem;
+        }
+
+        header {
+            text-align: center;
+            padding: 2rem;
+            background: linear-gradient(135deg, #1a1a3e, #2d1b69);
+        }
+
+        header h1 {
+            font-size: 1.8rem;
+        }
+
+        .chart-container {
+            width: 90%;
+            max-width: 800px;
+            height: 450px;
+            margin: 2rem auto;
+            background: rgba(255, 255, 255, 0.05);
+            border-radius: 12px;
+            padding: 1rem;
+        }
+
+        /* 全局搜索框样式 */
+        .search-container {
+            width: 90%;
+            max-width: 800px;
+            margin: 1.5rem auto 0;
+        }
+
+        #searchInput {
+            width: 100%;
+            padding: 0.8rem 1rem;
+            background: rgba(255, 255, 255, 0.08);
+            border: 1px solid rgba(255, 255, 255, 0.15);
+            border-radius: 8px;
+            color: #e0e0e0;
+            font-size: 14px;
+            outline: none;
+            transition: border-color 0.3s;
+        }
+
+        #searchInput:focus {
+            border-color: #7c4dff;
+        }
+
+        #searchInput::placeholder {
+            color: #666;
+        }
+
+        /* 评论列表容器（适配深色主题） */
+        .review-container {
+            width: 90%;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 1.5rem;
+            background: rgba(255, 255, 255, 0.05);
+            border-radius: 12px;
+        }
+
+        .review-container h4 {
+            margin-bottom: 1rem;
+            color: #e0e0e0;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+            padding-bottom: 0.5rem;
+        }
+
+        .review-item {
+            padding: 0.8rem 0;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+            display: flex;
+            gap: 0.8rem;
+            align-items: flex-start;
+        }
+
+        .review-item:last-child {
+            border-bottom: none;
+        }
+
+        .sentiment-tag {
+            flex-shrink: 0;
+            padding: 2px 8px;
+            border-radius: 4px;
+            font-size: 12px;
+            font-weight: 500;
+        }
+
+        .review-text {
+            line-height: 1.5;
+            color: #ccc;
+            font-size: 14px;
+        }
+
+        .empty-tip {
+            color: #666;
+            text-align: center;
+            padding: 2rem 0;
+        }
+    </style>
+</head>
+
+<body>
+    <header>
+        <h1>📊 大数据分析看板</h1>
+        <p>Milestone 4 · 多维交互联动版</p>
+    </header>
+
+    <!-- 全局搜索框 -->
+    <div class="search-container">
+        <input type="text" id="searchInput" placeholder="🔍 输入关键词搜索评论，支持正则表达式（如 ^差|不好 ）">
+    </div>
+
+    <!-- 第一张图表：商品品类分布柱状图 -->
+    <div class="chart-container" id="categoryChart"></div>
+
+    <!-- 第二张图表：各品类情感分布堆叠柱状图 -->
+    <div class="chart-container" id="sentimentChart"></div>
+
+    <!-- 第三张图表：情感分布散点图（支持 brush 框选联动） -->
+    <div class="chart-container" id="scatterChart"></div>
+
+    <!-- Brush 状态指示条 -->
+    <div id="brushStatus" style="width:90%;max-width:800px;margin:0 auto 1rem;padding:0.5rem 1rem;
+                background:rgba(124,77,255,0.15);border-radius:8px;color:#b39ddb;font-size:13px;text-align:center;">
+        💡 点击工具栏的矩形/多边形按钮，然后在散点图上拖拽框选数据点
+    </div>
+
+    <!-- 评论列表区域 -->
+    <div id="reviewList" class="review-container"></div>
+
+    <script>
+        // ========== 全局状态机：所有筛选条件唯一真相源 ==========
+        const dashboardState = {
+            category: null,       // 当前选中品类，null表示全部
+            sentiment: "",        // 当前选中情感，空字符串表示全部
+            searchQuery: "",      // 当前搜索关键词
+            brushSelectedIds: []  // brush 框选的数据点索引列表
+        };
+
+        // ========== 通用防抖函数（任务2预留） ==========
+        function debounce(func, wait) {
+            let timeout;
+            return function executedFunction(...args) {
+                const later = () => {
+                    clearTimeout(timeout);
+                    func(...args);
+                };
+                clearTimeout(timeout);
+                timeout = setTimeout(later, wait);
+            };
+        }
+
+        // ========== 图表实例（全局只初始化一次） ==========
+        let categoryChart;
+        let sentimentChart;
+        let scatterChart;
+        let scatterRawData = [];  // 散点图原始数据，供 brush 事件按系列+索引查找 id
+
+        // 页面加载完成后初始化
+        window.onload = function () {
+            // 初始化图表实例
+            categoryChart = echarts.init(document.getElementById('categoryChart'));
+            sentimentChart = echarts.init(document.getElementById('sentimentChart'));
+            scatterChart = echarts.init(document.getElementById('scatterChart'));
+
+            // ========== 搜索框输入防抖绑定 ==========
+            const searchInput = document.getElementById('searchInput');
+            const debouncedSearch = debounce(function (e) {
+                dashboardState.searchQuery = e.target.value.trim();
+                fetchAndRenderAll();
+            }, 400);
+            searchInput.addEventListener('input', debouncedSearch);
+
+            // ========== 绑定点击事件（只绑定一次，避免重复触发） ==========
+            // 联动A：点击品类柱子 -> 更新品类状态 -> 刷新全看板
+            categoryChart.on('click', function (params) {
+                // 点击同一个品类则取消选中（回到全部）
+                if (dashboardState.category === params.name) {
+                    dashboardState.category = null;
+                } else {
+                    dashboardState.category = params.name;
+                }
+                // 切换品类时清空 brush 框选
+                dashboardState.brushSelectedIds = [];
+                fetchAndRenderAll();
+            });
+
+            // 联动B：点击情感堆叠图色块 -> 更新情感状态 -> 刷新全看板
+            sentimentChart.on('click', function (params) {
+                if (dashboardState.sentiment === params.seriesName) {
+                    dashboardState.sentiment = "";
+                } else {
+                    dashboardState.sentiment = params.seriesName;
+                }
+                // 切换情感时清空 brush 框选
+                dashboardState.brushSelectedIds = [];
+                fetchAndRenderAll();
+            });
+
+            // 联动C：散点图 brush 框选 -> 像素坐标转数据坐标 -> 匹配数据点
+            function handleBrushEnd(params) {
+                var statusEl = document.getElementById('brushStatus');
+                var selectedIds = [];
+
+                if (params.areas && params.areas.length > 0) {
+                    // 扁平化所有数据点
+                    var allPoints = [];
+                    scatterRawData.forEach(function (sd) {
+                        sd.forEach(function (pt) {
+                            allPoints.push({ id: pt.id, x: pt.value[0], y: pt.value[1] });
+                        });
+                    });
+
+                    params.areas.forEach(function (area) {
+                        if (!area.range) return;
+
+                        if (area.brushType === 'rect') {
+                            // range = [[x1_px, y1_px], [x2_px, y2_px]] 像素坐标
+                            var tl = scatterChart.convertFromPixel('grid', area.range[0]);
+                            var br = scatterChart.convertFromPixel('grid', area.range[1]);
+                            var minX = Math.min(tl[0], br[0]), maxX = Math.max(tl[0], br[0]);
+                            var minY = Math.min(tl[1], br[1]), maxY = Math.max(tl[1], br[1]);
+
+                            allPoints.forEach(function (pt) {
+                                if (pt.x >= minX && pt.x <= maxX && pt.y >= minY && pt.y <= maxY) {
+                                    selectedIds.push(pt.id);
+                                }
+                            });
+                        } else if (area.brushType === 'polygon') {
+                            // range = [[x1_px,y1_px], [x2_px,y2_px], ...] 多边形顶点像素坐标
+                            var poly = area.range.map(function (p) {
+                                return scatterChart.convertFromPixel('grid', p);
+                            });
+                            allPoints.forEach(function (pt) {
+                                var inside = false;
+                                for (var i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+                                    if ((poly[i][1] > pt.y) !== (poly[j][1] > pt.y) &&
+                                        pt.x < (poly[j][0] - poly[i][0]) * (pt.y - poly[i][1]) / (poly[j][1] - poly[i][1]) + poly[i][0]) {
+                                        inside = !inside;
+                                    }
+                                }
+                                if (inside) selectedIds.push(pt.id);
+                            });
+                        }
+                    });
+                }
+
+                if (statusEl) {
+                    if (selectedIds.length > 0) {
+                        statusEl.innerHTML = '✅ 已框选 <b>' + selectedIds.length + '</b> 个数据点 → 刷新评论列表';
+                        statusEl.style.background = 'rgba(0,200,83,0.15)';
+                        statusEl.style.color = '#69f0ae';
+                    } else {
+                        statusEl.innerHTML = '💡 点击工具栏按钮，在散点图上拖拽框选数据点';
+                        statusEl.style.background = 'rgba(124,77,255,0.15)';
+                        statusEl.style.color = '#b39ddb';
+                    }
+                }
+
+                dashboardState.brushSelectedIds = selectedIds;
+                refreshReviewsOnly();
+            }
+
+            scatterChart.on('brushEnd', handleBrushEnd);
+
+            // 窗口大小变化时自适应
+            window.addEventListener('resize', function () {
+                categoryChart.resize();
+                sentimentChart.resize();
+                scatterChart.resize();
+            });
+
+            // 首次加载数据
+            fetchAndRenderAll();
+        };
+
+        // ========== 统一数据拉取 & 全看板渲染 ==========
+        async function fetchAndRenderAll() {
+            // 构建查询参数
+            const params = new URLSearchParams();
+            if (dashboardState.category) params.append("cat", dashboardState.category);
+            if (dashboardState.sentiment) params.append("sentiment", dashboardState.sentiment);
+            if (dashboardState.searchQuery) params.append("query", dashboardState.searchQuery);
+
+            // 评论接口额外携带 brush 框选的 ids
+            const reviewParams = new URLSearchParams(params);
+            if (dashboardState.brushSelectedIds.length > 0) {
+                reviewParams.append("ids", dashboardState.brushSelectedIds.join(","));
+            }
+
+            try {
+                // 并行请求四个接口
+                const [catRes, sentRes, scatterRes, reviewRes] = await Promise.all([
+                    fetch(`/api/category-distribution?${params}`),
+                    fetch(`/api/sentiment-overview?${params}`),
+                    fetch(`/api/scatter-data?${params}`),
+                    fetch(`/api/reviews?${reviewParams}&limit=20`)
+                ]);
+
+                const catData = await catRes.json();
+                const sentData = await sentRes.json();
+                const scatterData = await scatterRes.json();
+                const reviewData = await reviewRes.json();
+
+                // 分别渲染四个模块
+                renderCategoryChart(catData);
+                renderSentimentChart(sentData);
+                renderScatterChart(scatterData);
+                renderReviewList(reviewData);
+
+            } catch (error) {
+                console.error("数据加载失败:", error);
+            }
+        }
+
+        // ========== 仅刷新评论列表（brush 框选专用，不重绘散点图以免清掉框选区域） ==========
+        async function refreshReviewsOnly() {
+            const params = new URLSearchParams();
+            if (dashboardState.category) params.append("cat", dashboardState.category);
+            if (dashboardState.sentiment) params.append("sentiment", dashboardState.sentiment);
+            if (dashboardState.searchQuery) params.append("query", dashboardState.searchQuery);
+            if (dashboardState.brushSelectedIds.length > 0) {
+                params.append("ids", dashboardState.brushSelectedIds.join(","));
+            }
+
+            try {
+                const res = await fetch(`/api/reviews?${params}&limit=20`);
+                const reviewData = await res.json();
+                renderReviewList(reviewData);
+            } catch (error) {
+                console.error("评论列表刷新失败:", error);
+            }
+        }
+
+        // ========== 品类柱状图渲染函数（保留原有渐变风格） ==========
+        function renderCategoryChart(data) {
+            const option = {
+                title: {
+                    text: dashboardState.category ? `品类：${dashboardState.category}` : '商品品类分布',
+                    left: 'center',
+                    textStyle: { color: '#e0e0e0' }
+                },
+                tooltip: { trigger: 'axis' },
+                xAxis: {
+                    type: 'category',
+                    data: data.categories,
+                    axisLabel: { color: '#ccc', rotate: 30 }
+                },
+                yAxis: {
+                    type: 'value',
+                    axisLabel: { color: '#ccc' }
+                },
+                series: [{
+                    name: '评论数量',
+                    type: 'bar',
+                    data: data.counts,
+                    itemStyle: {
+                        // 选中品类高亮为红色，其余保持渐变
+                        color: function (params) {
+                            if (dashboardState.category && params.name === dashboardState.category) {
+                                return '#ff4d4f';
+                            }
+                            return new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+                                { offset: 0, color: '#7c4dff' },
+                                { offset: 1, color: '#448aff' }
+                            ]);
+                        }
+                    }
+                }]
+            };
+            // 第二个参数 true = 非合并模式，彻底清空旧配置
+            categoryChart.setOption(option, true);
+        }
+
+        // ========== 情感堆叠柱状图渲染函数 ==========
+        function renderSentimentChart(data) {
+            // 动态提取情感类别
+            const sentimentTypes = Object.keys(data.data[0]).filter(k => k !== 'category');
+            const categories = data.data.map(item => item.category);
+
+            // 构建series数组
+            const series = sentimentTypes.map(sentiment => ({
+                name: sentiment,
+                type: 'bar',
+                stack: 'total',
+                data: data.data.map(item => item[sentiment] || 0),
+                itemStyle: {
+                    color: sentiment === '正面' ? '#00c853' : sentiment === '负面' ? '#ff1744' : '#ffab00'
+                }
+            }));
+
+            const option = {
+                title: {
+                    text: dashboardState.sentiment ? `情感筛选：${dashboardState.sentiment}` : '各品类情感分布',
+                    left: 'center',
+                    textStyle: { color: '#e0e0e0' }
+                },
+                tooltip: {
+                    trigger: 'axis',
+                    axisPointer: { type: 'shadow' }
+                },
+                legend: {
+                    data: sentimentTypes,
+                    top: 'bottom',
+                    textStyle: { color: '#ccc' }
+                },
+                xAxis: {
+                    type: 'category',
+                    data: categories,
+                    axisLabel: { color: '#ccc', rotate: 30 }
+                },
+                yAxis: {
+                    type: 'value',
+                    axisLabel: { color: '#ccc' }
+                },
+                series: series
+            };
+
+            sentimentChart.setOption(option, true);
+        }
+
+        // ========== 散点图渲染函数（含 brush 工具栏） ==========
+        function renderScatterChart(data) {
+            // 固定三系列：负面(红)、中性(黄)、正面(绿)
+            var sentimentColors = {
+                '负面': '#ff1744',
+                '中性': '#ffab00',
+                '正面': '#00c853'
+            };
+            var sentimentOrder = ['负面', '中性', '正面'];
+            scatterRawData = [];
+
+            var series = sentimentOrder.map(function (sent, si) {
+                var seriesPoints = data.data
+                    .filter(function (d) { return d.sentiment === sent; })
+                    .map(function (d) {
+                        return {
+                            id: d.id,
+                            value: [d.x, d.y],
+                            cat: d.cat,
+                            sentiment: d.sentiment,
+                            review: d.review,
+                        };
+                    });
+                scatterRawData[si] = seriesPoints;
+                return {
+                    name: sent,
+                    type: 'scatter',
+                    data: seriesPoints,
+                    symbolSize: 7,
+                    itemStyle: {
+                        color: sentimentColors[sent],
+                        opacity: 0.75,
+                    },
+                    emphasis: {
+                        itemStyle: { opacity: 1 },
+                        scale: 1.4,
+                    },
+                };
+            });
+
+            var option = {
+                title: {
+                    text: dashboardState.brushSelectedIds.length > 0
+                        ? '已框选 ' + dashboardState.brushSelectedIds.length + ' 个数据点'
+                        : '评论情感分布散点图',
+                    left: 'center',
+                    textStyle: { color: '#e0e0e0' },
+                },
+                toolbox: {
+                    feature: {
+                        brush: {
+                            type: ['rect', 'polygon', 'clear'],
+                            title: {
+                                rect: '矩形框选',
+                                polygon: '多边形框选',
+                                clear: '清除框选',
+                            },
+                        },
+                    },
+                    right: 20,
+                    top: 5,
+                    iconStyle: { borderColor: '#ccc' },
+                },
+                brush: {
+                    toolbox: ['rect', 'polygon', 'clear'],
+                    seriesIndex: 'all',
+                    brushLink: [],
+                    throttleType: 'debounce',
+                    throttleDelay: 300,
+                },
+                tooltip: {
+                    formatter: function (p) {
+                        var d = p.data;
+                        return '<b>' + d.cat + '</b> · ' + d.sentiment +
+                            '<br/>字数: ' + d.value[0] + ' | ' + d.review.substring(0, 60) + '…';
+                    },
+                },
+                grid: { left: 80, right: 40, top: 60, bottom: 40 },
+                xAxis: {
+                    type: 'value',
+                    name: '评论字数',
+                    nameTextStyle: { color: '#aaa' },
+                    axisLabel: { color: '#ccc' },
+                    splitLine: { lineStyle: { color: 'rgba(255,255,255,0.06)' } },
+                },
+                yAxis: {
+                    type: 'value',
+                    name: '情感等级',
+                    nameTextStyle: { color: '#aaa' },
+                    min: -0.5,
+                    max: 2.5,
+                    interval: 1,
+                    axisLabel: {
+                        color: '#ccc',
+                        formatter: function (v) {
+                            return data.sentiment_levels[v] || '';
+                        },
+                    },
+                    splitLine: { show: false },
+                },
+                series: series,
+            };
+
+            scatterChart.setOption(option, true);
+        }
+
+        // ========== 评论列表渲染函数 ==========
+        function renderReviewList(data) {
+            const listEl = document.getElementById('reviewList');
+
+            let html = `<h4>评论列表（共 ${data.total} 条）</h4>`;
+
+            if (data.data.length === 0) {
+                html += '<p class="empty-tip">暂无符合条件的评论数据</p>';
+            } else {
+                data.data.forEach(item => {
+                    const tagColor = item.sentiment === '正面' ? '#00c853' : '#ff1744';
+                    html += `
+                        <div class="review-item">
+                            <span class="sentiment-tag" style="color:${tagColor};border:1px solid ${tagColor};">
+                                ${item.sentiment}
+                            </span>
+                            <span class="review-text">${item.review || item.content || ''}</span>
+                        </div>
+                    `;
+                });
+            }
+
+            listEl.innerHTML = html;
+        }
+    </script>
+</body>
+
+</html>

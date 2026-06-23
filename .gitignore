@@ -1,0 +1,90 @@
+# ============================================================
+# 大数据分析看板 — .gitignore
+# ============================================================
+
+# ==================== 大体积数据文件 ====================
+# CSV 数据文件（原始数据 + 生成数据）
+*.csv
+!data/*.csv
+# 但保留 data/ 目录下的小样本文件（若有需要可取消注释）
+# !data/sample_*.csv
+
+# Parquet 列存文件（M1 管道输出 + 中间结果）
+*.parquet
+
+# JSONL 流式日志（Producer 生成）
+*.jsonl
+
+# ==================== 本地数据库 ====================
+# DuckDB 数据库文件及临时锁文件
+*.db
+*.db.tmp
+*.db.wal
+
+# SQLite 数据库文件
+*.sqlite
+*.sqlite3
+
+# ==================== Python 虚拟环境 ====================
+.venv/
+venv/
+env/
+test_env/
+virtualenv/
+
+# ==================== IDE 与编辑器缓存 ====================
+# VS Code
+.vscode/
+*.code-workspace
+
+# JetBrains (PyCharm, IntelliJ, GoLand 等)
+.idea/
+*.iml
+*.iws
+*.ipr
+
+# macOS 系统文件
+.DS_Store
+.DS_Store?
+.AppleDouble
+.LSOverride
+Icon?
+._*
+
+# Windows 系统文件
+Thumbs.db
+Desktop.ini
+ehthumbs.db
+
+# ==================== Python 编译缓存 ====================
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+dist/
+build/
+*.egg
+
+# ==================== 日志与运行时产物 ====================
+# 死信队列日志
+data/dead_letter.log
+
+# 流式管道日志
+*.log
+
+# ==================== 环境变量与密钥 ====================
+# .env 文件可能包含 API Key，不应提交
+.env
+.env.local
+.env.*.local
+
+# ==================== 其他 ====================
+# 编辑器临时文件
+*.swp
+*.swo
+*~
+*.bak
+
+# Jupyter Notebook 检查点
+.ipynb_checkpoints/

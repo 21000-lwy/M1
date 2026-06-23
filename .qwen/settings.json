@@ -1,0 +1,20 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(venv\\scripts\\pip.exe *)",
+      "Bash(pip list)",
+      "Bash(dir *)",
+      "Bash(venv\\scripts\\python *)",
+      "Bash(tasklist *)",
+      "Bash(wmic *)",
+      "Bash(findstr *)",
+      "Bash(taskkill *)",
+      "Bash(del *)",
+      "Bash(start *)",
+      "Bash(..\\venv\\scripts\\python *)",
+      "Bash(netstat *)",
+      "Bash(d:\\users\\python_envs\\final\\venv\\scripts\\python.exe *)"
+    ]
+  },
+  "$version": 4
+}
